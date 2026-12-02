@@ -5,6 +5,7 @@ import { optionalAuthMiddleware } from '../middleware/auth';
 import { createRateLimit } from '../middleware/rateLimit';
 import { jsonSuccess, jsonError } from '../utils/response';
 import type { Env, Variables } from '../index';
+import { publicCompanionVisibility, publicIdentity } from '../utils/guideVisibility';
 
 const search = new Hono<{ Bindings: Env; Variables: Variables }>();
 
@@ -47,12 +48,10 @@ search.get('/suggestions', zValidator('query', searchSuggestionsSchema), async (
         FROM supplier_profiles sp
         JOIN users u ON sp.user_id = u.id
         WHERE (sp.display_name LIKE ? OR sp.bio LIKE ?)
-          AND COALESCE(sp.subscription_status, 'active') = 'active'
-          AND COALESCE(sp.verification_status, 'pending') != 'rejected'
-          AND u.status = 'active'
+          AND ${publicCompanionVisibility}
         ORDER BY sp.rating_average DESC
         LIMIT 5
-      `).bind(searchTerm, searchTerm).all();
+      `).bind(searchTerm, searchTerm, ...publicIdentity.parameters).all();
 
       companionSuggestions.results.forEach((companion: any) => {
         const images = JSON.parse(companion.image || '[]');
@@ -76,13 +75,14 @@ search.get('/suggestions', zValidator('query', searchSuggestionsSchema), async (
           sp.profile_images as image
         FROM supplier_services ss
         JOIN supplier_profiles sp ON ss.supplier_id = sp.user_id
+        JOIN users u ON sp.user_id = u.id
         WHERE (ss.title LIKE ? OR ss.description LIKE ?)
           AND ss.is_active = TRUE
-          AND COALESCE(sp.subscription_status, 'active') = 'active'
-          AND COALESCE(sp.verification_status, 'pending') != 'rejected'
+          AND ss.archived_at IS NULL
+          AND ${publicCompanionVisibility}
         ORDER BY sp.rating_average DESC
         LIMIT 5
-      `).bind(searchTerm, searchTerm).all();
+      `).bind(searchTerm, searchTerm, ...publicIdentity.parameters).all();
 
       serviceSuggestions.results.forEach((service: any) => {
         const images = JSON.parse(service.image || '[]');

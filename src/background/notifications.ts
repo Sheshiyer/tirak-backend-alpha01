@@ -1,4 +1,5 @@
 import type { Env } from '../index';
+import { deliverGuideLifecycleEmail, type GuideLifecycleJob } from './guideLifecycleEmail';
 import {
   createEmailConfig,
   renderBasicEmail,
@@ -40,12 +41,18 @@ export const notificationDelaySeconds = (scheduledFor: string, now = Date.now())
 /**
  * Main queue consumer for notification jobs
  */
-export async function handleNotificationQueue(batch: MessageBatch<NotificationJob>, env: Env): Promise<void> {
+export async function handleNotificationQueue(batch: MessageBatch<NotificationJob | GuideLifecycleJob>, env: Env): Promise<void> {
   console.log(`Processing ${batch.messages.length} notification jobs`);
 
   for (const message of batch.messages) {
     try {
       const job = message.body;
+      if (job.type === 'core-guide-email') {
+        const retryAfter = await deliverGuideLifecycleEmail(env, job);
+        if (retryAfter === null) message.ack();
+        else message.retry({ delaySeconds: retryAfter });
+        continue;
+      }
       
       // Check if notification is scheduled for future
       if (job.scheduledFor && new Date(job.scheduledFor) > new Date()) {

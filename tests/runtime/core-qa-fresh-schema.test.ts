@@ -26,6 +26,7 @@ describe('core QA fresh schema generator', () => {
       'migrations/028_core_acquisition.sql',
       'migrations/029_core_support_review.sql',
       'migrations/030_core_support_notifications.sql',
+      'migrations/031_core_guide_lifecycle_email.sql',
     ]);
   });
 

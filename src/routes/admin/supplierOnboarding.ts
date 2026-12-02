@@ -338,7 +338,12 @@ adminSupplierOnboarding.post('/:id/approve', async (c) => {
     }
     const firstName = (appData.firstName as string) || app.contact_name?.split(' ')[0] || app.business_name;
     const lastName = (appData.lastName as string) || app.contact_name?.split(' ').slice(1).join(' ') || '';
-    const profileBio = (appData.bio as string) || app.bio || null;
+    const publishReviewedExperiences = c.env.CORE_APPROVED_EXPERIENCES_ENABLED === 'true' ||
+      (c.env.CORE_APPROVED_EXPERIENCES_ENABLED !== 'false' && c.env.ENVIRONMENT === 'production');
+    const publicDisplayName = publishReviewedExperiences
+      ? app.business_name.trim()
+      : `${firstName} ${lastName}`.trim();
+    const profileBio = (appData.bio as string) || (publishReviewedExperiences ? null : app.bio) || null;
     const profileLocation = (appData.location as string) || app.location || null;
     const profileLanguages = appData.languages ? JSON.stringify(appData.languages) : null;
     const profileInterests = appData.interests ? JSON.stringify(appData.interests) : null;
@@ -404,7 +409,7 @@ adminSupplierOnboarding.post('/:id/approve', async (c) => {
         WHERE id = ? AND status = 'approved' AND approved_user_id = ?
       `).bind(
         userId,
-        `${firstName} ${lastName}`.trim(),
+        publicDisplayName,
         firstName,
         lastName,
         profileBio,
@@ -420,7 +425,8 @@ adminSupplierOnboarding.post('/:id/approve', async (c) => {
       )
     );
 
-    // Statement 4: INSERT service drafts (inactive, conditional on CAS success)
+    // The public guide gate keeps reviewed listings hidden until activation and verification.
+    // Incomplete submissions remain editable drafts.
     const serviceDrafts = (appData.serviceDrafts as Array<Record<string, unknown>>) || [];
     for (let i = 0; i < serviceDrafts.length; i++) {
       const draft = serviceDrafts[i] as Record<string, unknown> | undefined;
@@ -428,19 +434,22 @@ adminSupplierOnboarding.post('/:id/approve', async (c) => {
       const serviceId = crypto.randomUUID();
       const price = typeof draft.price === 'number' ? draft.price : 0;
       const durationMinutes = typeof draft.durationMinutes === 'number' ? draft.durationMinutes : 60;
+      const description = typeof draft.description === 'string' ? draft.description : null;
+      const isActive = publishReviewedExperiences && price > 0 && (description?.trim().length ?? 0) >= 10;
       statements.push(
         c.env.DB.prepare(`
           INSERT INTO supplier_services (id, supplier_id, title, description, price_min, price_max,
             currency, duration_hours, is_active, created_at, updated_at)
-          SELECT ?, ?, ?, ?, ?, ?, 'THB', ?, 0, ?, ?
+          SELECT ?, ?, ?, ?, ?, ?, 'THB', ?, ?, ?, ?
           FROM supplier_onboarding_applications
           WHERE id = ? AND status = 'approved' AND approved_user_id = ?
         `).bind(
           serviceId, userId,
           (draft.title as string) || `Service ${i + 1}`,
-          (draft.description as string) || null,
+          description,
           price, price,
           durationMinutes / 60,
+          isActive ? 1 : 0,
           now, now,
           id, userId,
         )
