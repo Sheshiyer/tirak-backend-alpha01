@@ -107,6 +107,10 @@ describe('public companion discovery uses real profiles and truthful metrics', (
     const detail = await read(`/${realId}`);
     expect(detail.body.data.profileImage).toBe('https://cdn.example.test/real-guide.jpg');
     expect(detail.body.data.gallery).toEqual(['https://cdn.example.test/real-guide.jpg']);
+    expect(detail.body.data.experiences).toEqual(detail.body.data.services);
+    expect(detail.body.data.experiences).toMatchObject([
+      { id: `service-${realId}`, price: 100, durationMinutes: 60, currency: 'THB' },
+    ]);
   });
 
   it.each([reviewId, reviewEmailId])('returns 404 on public details/services/availability for review identity %s', async (id) => {

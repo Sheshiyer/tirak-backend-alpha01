@@ -225,7 +225,8 @@ auth.post('/login', zValidator('json', loginSchema), async (c) => {
     const user = await getUserByEmail(identifier, c.env.DB) || 
                  await getUserByPhone(identifier, c.env.DB);
     
-    if (!user) {
+    // Approved guide invitations do not have a password until activation.
+    if (!user?.passwordHash) {
       return jsonError(c, 'Invalid credentials', 'Email/phone or password is incorrect', 401);
     }
 

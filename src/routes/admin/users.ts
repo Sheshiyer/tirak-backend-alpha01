@@ -7,6 +7,7 @@ import { adminCors } from '../../middleware/cors';
 import { jsonSuccess, jsonError, jsonPaginated, createPagination } from '../../utils/response';
 import { validatePagination, validateUUID } from '../../middleware/validation';
 import type { Env, Variables } from '../../index';
+import { queueVerifiedGuideEmail } from '../../background/guideLifecycleEmail';
 
 const users = new Hono<{ Bindings: Env; Variables: Variables }>();
 
@@ -344,15 +345,15 @@ users.patch('/:userId/supplier-verification', validateUUID('userId'), zValidator
       return jsonError(c, 'Supplier not found', 'The specified user does not have a supplier profile', 404);
     }
 
-    await c.env.DB.prepare(`
+    const update = c.env.DB.prepare(`
       UPDATE supplier_profiles
       SET verification_status = ?, updated_at = CURRENT_TIMESTAMP
-      WHERE user_id = ?
-    `).bind(status, userId).run();
+      WHERE user_id = ? AND verification_status IS NOT ?
+    `).bind(status, userId, status);
 
-    await c.env.DB.prepare(`
+    const notice = c.env.DB.prepare(`
       INSERT INTO notifications (id, user_id, type, title, message, data, read, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, FALSE, ?)
+      SELECT ?, ?, ?, ?, ?, ?, FALSE, ? WHERE changes() = 1
     `).bind(
       crypto.randomUUID(),
       userId,
@@ -361,7 +362,9 @@ users.patch('/:userId/supplier-verification', validateUUID('userId'), zValidator
       reason || (status === 'verified' ? 'Your local guide profile has been verified.' : status === 'rejected' ? 'Your local guide profile was not approved yet.' : 'Your local guide profile is back in review.'),
       JSON.stringify({ status, reason, reviewedBy: adminUserId }),
       new Date().toISOString()
-    ).run();
+    );
+    await c.env.DB.batch([update, notice]);
+    if (status === 'verified') await queueVerifiedGuideEmail(c.env, userId);
 
     console.log(`Admin ${adminUserId} updated supplier verification ${userId}:`, { status, reason });
 

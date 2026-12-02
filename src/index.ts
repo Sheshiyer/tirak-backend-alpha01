@@ -26,9 +26,12 @@ import { handleModerationQueue } from './background/moderation';
 import { handleAnalyticsQueue } from './background/analytics';
 import { handleNotificationQueue } from './background/notifications';
 import { processSupportNotifications } from './background/supportNotifications';
+import { guideEmailEnabled, recoverGuideLifecycleEmail } from './background/guideLifecycleEmail';
 
 export interface Env {
   SUPPORT_NOTIFICATIONS_ENABLED?: string;
+  CORE_GUIDE_EMAIL_ENABLED?: string;
+  CORE_APPROVED_EXPERIENCES_ENABLED?: string;
   DB: D1Database;
   STORAGE: R2Bucket;
   CACHE: KVNamespace;
@@ -185,6 +188,7 @@ export default {
     if (env.SUPPORT_NOTIFICATIONS_ENABLED === 'true') {
       ctx.waitUntil(processSupportNotifications(env));
     }
+    if (guideEmailEnabled(env)) ctx.waitUntil(recoverGuideLifecycleEmail(env));
   },
   async queue(batch: MessageBatch<any>, env: Env): Promise<void> {
     const queueName = batch.queue;

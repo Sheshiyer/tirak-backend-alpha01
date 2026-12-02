@@ -1,5 +1,22 @@
 # Project handoff
 
+## Core onboarding rollout candidate · 2 December 2026
+
+Branches from the retained production Worker source `56624b9`. Migration
+`031_core_guide_lifecycle_email.sql` adds durable Pending and Verified email
+events. The Worker uses the existing notification queue and retained schedule.
+Complete newly reviewed listings become public after account activation and
+profile verification. The existing public identity and trial checks also apply
+to legacy search suggestions. Guide detail includes the older iOS experience
+shape with the same service IDs.
+
+TypeScript, 805 tests with outbound provider calls blocked, and the disposable
+Worker journey are the release evidence. The targeted SQLite test checks the
+review-to-publication gates and one accepted provider call per milestone.
+Recheck the current Worker and exact D1 ledger before applying only migration
+`031`. Use the approved retained Worker release path and read back the private
+test mailbox and the same listing IDs on Android and iOS after release.
+
 ## Checkpoint
 
 - Status: `draft-held`
@@ -109,3 +126,7 @@ The separate shared legacy vendor-application Plus behavior is retained and
 covered with disposable SQLite. Legacy Core retirement still depends on the
 published website redirect and caller inventory. See
 `docs/execution/retained-core-release-preparation.md` for commands and gates.
+
+## Invited Core guide sign-in · 1 December 2026
+
+The pinned Core Worker returned HTTP 500 for an approved guide whose invitation was still awaiting password setup. The local auth guard returns the standard invalid-credentials HTTP 401 until a password exists. The connected disposable lifecycle preserved one-time activation and first sign-in. The focused auth and communications recovery suite passed 20 tests, and typecheck and diff checks passed. Hosted rollout and acceptance remain open in the private lifecycle tracking issue.

@@ -14,6 +14,8 @@ import {
   ApplicationDataValidationError,
 } from '../utils/supplier-onboarding';
 import type { Env, Variables } from '../index';
+import { queueGuideLifecycleEmail } from '../background/guideLifecycleEmail';
+import { isPublicGuide } from '../utils/guideVisibility';
 
 const supplierOnboardingRoutes = new Hono<{ Bindings: Env; Variables: Variables }>();
 type SupplierOnboardingContext = Context<{ Bindings: Env; Variables: Variables }>;
@@ -108,6 +110,7 @@ async function buildReplayResponse(
       'The existing application receipt cannot be safely recovered. Contact support.', 409);
   }
 
+  if (existing.status === 'pending') await queueGuideLifecycleEmail(c.env, 'application_pending', existing.id);
   return jsonSuccess(c, {
     applicationId: existing.id,
     statusToken: replayToken,
@@ -295,6 +298,7 @@ supplierOnboardingRoutes.post('/', zValidator('json', onboardingSchema), async (
       return jsonError(c, 'ONBOARDING_INSERT_FAILED', 'Could not save the application.', 500);
     }
 
+    await queueGuideLifecycleEmail(c.env, 'application_pending', applicationId);
     return jsonSuccess(c, {
       applicationId,
       statusToken,
@@ -465,7 +469,8 @@ supplierOnboardingRoutes.get('/:id/status', async (c) => {
               if (accountReady && profileReady) publicationStatus = 'draft';
               blockers.publication = 'no_active_services';
             } else if (accountReady && profileReady) {
-              publicationStatus = 'active';
+              if (await isPublicGuide(c.env.DB, app.approved_user_id)) publicationStatus = 'active';
+              else blockers.publication = 'guide_not_publicly_eligible';
             }
           } catch {
             publicationStatus = 'blocked';

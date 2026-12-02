@@ -394,6 +394,18 @@ companions.get('/:id', validateUUID('id'), async (c) => {
       }
     });
 
+    const publicServices = services.results.map((service: any) => ({
+      id: service.id,
+      name: service.title,
+      title: service.title,
+      description: service.description,
+      price: service.price_min,
+      currency: service.currency || 'THB',
+      duration: `${service.duration_hours} hours`,
+      durationMinutes: Math.round(Number(service.duration_hours) * 60),
+      category: service.category_name || 'General',
+    }));
+
     const companionData = {
       id: companionRow.user_id,
       name: companionRow.display_name,
@@ -404,14 +416,9 @@ companions.get('/:id', validateUUID('id'), async (c) => {
       rating: Math.round(Number(companionRow.rating_average || 0) * 10) / 10,
       reviewCount: companionRow.rating_count || 0,
       price: 0, // Will be set from services
-      services: services.results.map((service: any) => ({
-        id: service.id,
-        name: service.title,
-        description: service.description,
-        price: service.price_min,
-        duration: `${service.duration_hours} hours`,
-        category: service.category_name || 'General'
-      })),
+      services: publicServices,
+      // Older iOS builds read experiences directly from the guide detail response.
+      experiences: publicServices,
       languages: languages,
       verified: companionRow.verification_status === 'verified',
       online: companionRow.user_status === 'active',

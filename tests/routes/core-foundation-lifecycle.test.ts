@@ -31,6 +31,8 @@ import {
 } from '@/utils/supplier-onboarding';
 import { adminCors } from '@/middleware/cors';
 import worker, { type Env, type Variables } from '@/index';
+import { deliverGuideLifecycleEmail, queueVerifiedGuideEmail } from '@/background/guideLifecycleEmail';
+import { isPublicGuide } from '@/utils/guideVisibility';
 
 // ---------------------------------------------------------------------------
 // Schema setup — apply baseline + all migrations
@@ -64,6 +66,7 @@ function buildMigratedDb() {
     '025_core_booking_mobile_fields.sql',
     '026_core_notification_prerequisites.sql',
     '028_core_acquisition.sql',
+    '031_core_guide_lifecycle_email.sql',
   ];
 
   const allSql = [
@@ -221,6 +224,88 @@ async function submitApplication(
     body: JSON.stringify(payload),
   }, env);
 }
+
+it('publishes only complete reviewed listings after activation and verification and sends each Core milestone once', async () => {
+  const { db, sqlite } = buildMigratedDb();
+  const { app, env } = createApp(db, {
+    CORE_APPROVED_EXPERIENCES_ENABLED: 'true',
+    CORE_GUIDE_EMAIL_ENABLED: 'true',
+    EMAIL_PROVIDER: 'resend',
+    EMAIL_FROM: 'sender@example.invalid',
+    RESEND_API_KEY: 're_disposable_test_value',
+  });
+  const accepted: Array<{ key: string | null; to: string; subject: string; html: string }> = [];
+  const mockFetch = vi.fn(async (url: string, init: RequestInit) => {
+    expect(url).toBe('https://api.resend.com/emails');
+    const body = JSON.parse(String(init.body));
+    accepted.push({
+      key: new Headers(init.headers).get('Idempotency-Key'),
+      to: body.to[0], subject: body.subject, html: body.html,
+    });
+    return Response.json({ id: crypto.randomUUID() });
+  });
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = mockFetch as typeof fetch;
+
+  const payload = {
+    ...VALID_PAYLOAD,
+    applicationData: {
+      firstName: 'Legal',
+      lastName: 'Name',
+      bio: 'A public guide bio.',
+      serviceDrafts: [
+        { title: 'Bangkok River Walk', description: 'A walk along the public riverfront.', price: 1100, currency: 'THB', durationMinutes: 90 },
+        { title: 'An incomplete draft', price: 0, currency: 'THB', durationMinutes: 60 },
+      ],
+    },
+  };
+  const headers = { 'Idempotency-Key': crypto.randomUUID() };
+  try {
+    const intake = await submitApplication(app, env, payload, headers);
+    expect(intake.status).toBe(201);
+    const { applicationId, statusToken } = (await intake.json()).data;
+    expect((await submitApplication(app, env, payload, headers)).status).toBe(201);
+    const pendingJob = { type: 'core-guide-email', event: 'application_pending', applicationId } as const;
+    await deliverGuideLifecycleEmail(env, pendingJob);
+    await deliverGuideLifecycleEmail(env, pendingJob);
+    expect(accepted.filter(email => email.key?.includes('application_pending'))).toHaveLength(1);
+
+    await seedRequiredEvidence(app, env, applicationId, statusToken);
+    const approval = await app.request(`/api/admin/supplier-onboarding/${applicationId}/approve`, { method: 'POST' }, env);
+    expect(approval.status).toBe(200);
+    const { userId } = (await approval.json()).data;
+    const services = sqlite.prepare('SELECT title, is_active FROM supplier_services WHERE supplier_id = ? ORDER BY is_active DESC').all(userId);
+    expect(services).toEqual([
+      { title: 'Bangkok River Walk', is_active: 1 },
+      { title: 'An incomplete draft', is_active: 0 },
+    ]);
+    expect(await isPublicGuide(env.DB, userId)).toBe(false);
+    await env.DB.prepare("UPDATE supplier_profiles SET verification_status = 'verified' WHERE user_id = ?").bind(userId).run();
+    await queueVerifiedGuideEmail(env, userId);
+    expect(await isPublicGuide(env.DB, userId)).toBe(false);
+    const hidden = await app.request('/api/search/suggestions?type=services&query=Bangkok', {}, env);
+    expect((await hidden.json()).data.suggestions).toEqual([]);
+
+    await env.DB.prepare("UPDATE users SET status = 'active' WHERE id = ?").bind(userId).run();
+    expect(await isPublicGuide(env.DB, userId)).toBe(true);
+    const visible = await app.request('/api/search/suggestions?type=services&query=Bangkok', {}, env);
+    expect((await visible.json()).data.suggestions).toMatchObject([{ text: 'Bangkok River Walk' }]);
+    const verifiedJob = { type: 'core-guide-email', event: 'guide_verified', applicationId } as const;
+    await deliverGuideLifecycleEmail(env, verifiedJob);
+    await deliverGuideLifecycleEmail(env, verifiedJob);
+    expect(accepted.filter(email => email.key?.includes('guide_verified'))).toMatchObject([
+      { to: VALID_PAYLOAD.email, subject: 'You’ve been verified' },
+    ]);
+    expect(accepted.filter(email => email.key?.includes('guide_verified'))).toHaveLength(1);
+    expect(sqlite.prepare('SELECT status FROM core_guide_email_events WHERE application_id = ?').all(applicationId))
+      .toEqual([{ status: 'provider_accepted' }, { status: 'provider_accepted' }]);
+    expect(sqlite.prepare('SELECT display_name FROM supplier_profiles WHERE user_id = ?').get(userId))
+      .toEqual({ display_name: VALID_PAYLOAD.businessName });
+  } finally {
+    globalThis.fetch = previousFetch;
+    sqlite.close();
+  }
+});
 
 describe('Core foundation lifecycle (real SQLite)', () => {
   let db: ReturnType<typeof commsDatabase>['db'];

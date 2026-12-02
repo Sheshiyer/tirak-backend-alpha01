@@ -110,8 +110,16 @@ describe('Auth Routes', () => {
     expect(data.data.accessToken).toBeDefined();
   });
 
-  it('rejects invalid login credentials', async () => {
-    testEnv.DB.prepare = () => statement({ first: async () => null });
+  it.each([
+    ['an unknown account', null],
+    ['an invited guide without a password', createTestUser({
+      email: 'invited-guide@example.invalid',
+      password_hash: '',
+      user_type: 'supplier',
+      status: 'pending',
+    })],
+  ])('rejects invalid login credentials for %s', async (_, user) => {
+    testEnv.DB.prepare = () => statement({ first: async () => user });
 
     const request = createMockRequest('http://localhost/auth/login', {
       method: 'POST',
