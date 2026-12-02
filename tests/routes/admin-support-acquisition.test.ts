@@ -71,10 +71,20 @@ describe('Core admin support and acquisition readback', () => {
     expect((await read('/support-requests/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','admin')).status).toBe(404);
   });
   it('reads real attributed records without exposing contact data and filters by kind or campaign', async () => {
-    seed();const result=await (await read('/acquisition?kind=interest&campaign=launch','admin')).json() as any;
+    seed();
+    const response = await read('/acquisition?kind=interest&campaign=launch', 'admin');
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    const result = await response.json() as any;
     expect(result.data.items).toEqual([{resource_kind:'interest',resource_id:id,landing_path:'/tirak',utm_source:'newsletter',utm_medium:'email',utm_campaign:'launch',utm_content:null,accepted_at:'2026-10-23T00:00:00Z'}]);
     expect(result.data.pagination).toMatchObject({page:1,limit:20,total:1,totalPages:1});
     for (const query of ['?kind=guide_application','?campaign=other','?page=2']) expect((await (await read('/acquisition'+query,'admin')).json() as any).data.items).toEqual([]);
+  });
+  it('reports a missing acquisition table without returning campaign data', async () => {
+    db.exec('DROP TABLE core_acquisition_conversions');
+    const response = await read('/acquisition', 'admin');
+    expect(response.status).toBe(500);
+    expect((await response.json() as any).data).toBeUndefined();
   });
   it('rejects invalid/ambiguous filters and malformed request ids', async () => {
     for (const q of ['?page=0','?limit=101','?page=1&page=2','?kind=bad','?status=bad','?mode=tirakplus','?kind=contact&kind=contact']) expect((await read('/support-requests'+q,'admin')).status).toBe(400);
