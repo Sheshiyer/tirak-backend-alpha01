@@ -15,6 +15,10 @@ import { adminRoutes } from './routes/admin';
 import { bookingRoutes } from './routes/bookings';
 import { reviewRoutes } from './routes/reviews';
 import { paymentRoutes } from './routes/payments';
+import { stripeWebhookRoutes } from './routes/stripeWebhook';
+import { stripeSandboxCheckoutRoutes } from './routes/stripeSandboxCheckout';
+import { processStripeSandboxSettlements } from './background/stripeSandboxSettlement';
+import { stripeStagingConfigured } from './services/stripeSandboxCheckout';
 import { notificationRoutes } from './routes/notifications';
 import { companionRoutes } from './routes/companions';
 import { searchRoutes } from './routes/search';
@@ -44,6 +48,12 @@ export interface Env {
   JWT_SECRET: string;
   OMISE_SECRET_KEY?: string;
   OMISE_WEBHOOK_SECRET?: string;
+  STRIPE_WEBHOOK_SIGNING_SECRET?: string;
+  STRIPE_WEBHOOK_API_VERSION?: string;
+  STRIPE_SANDBOX_API_KEY?: string;
+  STRIPE_SANDBOX_ACCOUNT_ID?: string;
+  STRIPE_SANDBOX_CHECKOUT_STARTS?: string;
+  STRIPE_CHECKOUT_RETURN_ORIGIN?: string;
   PAYMENT_MODE?: string;
   PROMPTPAY_ENABLED?: string;
   PAYMENT_CONFIG_KV?: KVNamespace;
@@ -170,6 +180,8 @@ app.route('/api/chat', chatRoutes);
 // Mobile app API routes
 app.route('/api/bookings', bookingRoutes);
 app.route('/api/reviews', reviewRoutes);
+app.route('/api/payments/webhooks/stripe', stripeWebhookRoutes);
+app.route('/api/payments/stripe-checkout', stripeSandboxCheckoutRoutes);
 app.route('/api/payments', paymentRoutes);
 app.route('/api/notifications', notificationRoutes);
 app.route('/api/companions', companionRoutes);
@@ -185,6 +197,9 @@ app.notFound((c) => c.json({ error: 'Not Found' }, 404));
 export default {
   fetch: app.fetch,
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    if (stripeStagingConfigured(env)) {
+      ctx.waitUntil(processStripeSandboxSettlements(env).catch(() => console.warn('Stripe sandbox inbox reconciliation unavailable')));
+    }
     if (env.SUPPORT_NOTIFICATIONS_ENABLED === 'true') {
       ctx.waitUntil(processSupportNotifications(env));
     }
